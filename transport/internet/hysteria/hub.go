@@ -71,6 +71,7 @@ func (h *httpHandler) AuthHTTP(w http.ResponseWriter, r *http.Request) bool {
 			h.user = user
 
 			conn := h.conn
+			closeOnUserRemoved(conn, user)
 			quicParams := h.quicParams
 			switch quicParams.Congestion {
 			case "reno":
@@ -112,6 +113,25 @@ func (h *httpHandler) AuthHTTP(w http.ResponseWriter, r *http.Request) bool {
 		}
 	}
 	return false
+}
+
+// closeOnUserRemoved closes the whole QUIC connection once the user is removed.
+// Removing a user cancels its account context, which only ends the streams
+// already running: the connection stays up and keeps the removed user, so after
+// the user is added back every new stream on it is cancelled at once and the
+// client never re-authenticates. Closing the connection makes it reconnect.
+func closeOnUserRemoved(conn *quic.Conn, user *protocol.MemoryUser) {
+	if user == nil {
+		return
+	}
+	a, ok := user.Account.(*account.MemoryAccount)
+	if !ok || a.Ctx == nil {
+		return
+	}
+	stop := context.AfterFunc(a.Ctx, func() {
+		_ = conn.CloseWithError(closeErrCodeOK, "user removed")
+	})
+	context.AfterFunc(conn.Context(), func() { stop() })
 }
 
 func (h *httpHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
