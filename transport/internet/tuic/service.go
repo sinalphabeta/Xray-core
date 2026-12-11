@@ -221,6 +221,7 @@ func (s *serverSession) handleUniStream(stream *quic.ReceiveStream) error {
 		}
 		s.authUser = user
 		close(s.authDone)
+		s.closeOnUserRemoved(user)
 		errors.LogDebug(s.ctx, "TUIC authentication succeeded for ", s.quicConn.RemoteAddr(), " user: ", user.Email)
 		go s.resumePendingTasks()
 		return nil
@@ -442,6 +443,21 @@ func (s *serverSession) waitAuth() error {
 	case <-s.authDone:
 		return nil
 	}
+}
+
+// closeOnUserRemoved closes the session once the user is removed from the
+// inbound (its account context is cancelled), so running streams end at once
+// and the client reconnects and authenticates again instead of reusing a
+// connection that belongs to a removed user.
+func (s *serverSession) closeOnUserRemoved(user *protocol.MemoryUser) {
+	acc, ok := user.Account.(interface{ Context() context.Context })
+	if !ok || acc.Context() == nil {
+		return
+	}
+	stop := context.AfterFunc(acc.Context(), func() {
+		s.closeWithError(errors.New("TUIC user removed"))
+	})
+	context.AfterFunc(s.quicConn.Context(), func() { stop() })
 }
 
 func (s *serverSession) closeWithError(err error) {

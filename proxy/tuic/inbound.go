@@ -51,6 +51,7 @@ func NewServer(ctx context.Context, config *ServerConfig) (*Inbound, error) {
 		if !ok {
 			return nil, errors.New("invalid TUIC account")
 		}
+		acc.arm()
 		inbound.userMap.Store(acc.UUID, memUser)
 	}
 	return inbound, nil
@@ -278,7 +279,10 @@ func (i *Inbound) parseTUICStreamDestination(conn net.Conn) (net.Destination, er
 
 func (i *Inbound) AddUser(ctx context.Context, u *protocol.MemoryUser) error {
 	if acc, ok := u.Account.(*MemoryAccount); ok {
-		i.userMap.Store(acc.UUID, u)
+		acc.arm()
+		if old, loaded := i.userMap.Swap(acc.UUID, u); loaded && old != u {
+			old.(*protocol.MemoryUser).Account.(*MemoryAccount).cancel()
+		}
 	}
 	return nil
 }
@@ -299,7 +303,9 @@ func (i *Inbound) RemoveUser(ctx context.Context, email string) error {
 	if uuidToRemove == (uuid.UUID{}) {
 		return errors.New("User not found: ", email)
 	}
-	i.userMap.Delete(uuidToRemove)
+	if old, loaded := i.userMap.LoadAndDelete(uuidToRemove); loaded {
+		old.(*protocol.MemoryUser).Account.(*MemoryAccount).cancel()
+	}
 	return nil
 }
 
