@@ -85,3 +85,27 @@ func TestFirewallReply(t *testing.T) {
 		})
 	}
 }
+
+// Proxy protocols that serve remote users must not reach private addresses by
+// default; AnyTLS and TUIC were missing from the list.
+func TestDefaultRuleBlocksPrivateForProxyInbounds(t *testing.T) {
+	private := net.ParseAddress("10.10.10.10")
+	public := net.ParseAddress("142.251.154.119")
+	for _, name := range []string{"vless", "vmess", "trojan", "hysteria", "shadowsocks", "shadowsocks-2022", "anytls", "tuic"} {
+		rule := getDefaultRule(&session.Inbound{Name: name})
+		if rule == nil {
+			t.Fatalf("%s: expected the default private-address rule", name)
+		}
+		if !rule.Apply(net.Network_TCP, private, 443) || !rule.Apply(net.Network_UDP, private, 443) {
+			t.Fatalf("%s: private address should be blocked", name)
+		}
+		if rule.Apply(net.Network_TCP, public, 443) {
+			t.Fatalf("%s: public address should not be blocked", name)
+		}
+	}
+	for _, name := range []string{"socks", "http", "dokodemo-door"} {
+		if getDefaultRule(&session.Inbound{Name: name}) != nil {
+			t.Fatalf("%s: local inbounds should have no default rule", name)
+		}
+	}
+}
