@@ -61,6 +61,7 @@ func NewServer(ctx context.Context, config *ServerConfig) (*Server, error) {
 		if !ok {
 			return nil, errors.New("anytls: user account type")
 		}
+		acc.arm()
 		sum := sha256.Sum256([]byte(acc.Password))
 		users[sum] = mu
 		emailIndex[mu.Email] = sum
@@ -112,6 +113,13 @@ func (s *Server) Process(ctx context.Context, network xnet.Network, conn stat.Co
 		authErr := errors.New("anytls: invalid user")
 		log.Record(&log.AccessMessage{From: conn.RemoteAddr(), Status: log.AccessRejected, Reason: authErr})
 		return authErr
+	}
+
+	// Close the session once the user is removed, so running streams end at
+	// once and the client has to authenticate again on a new session.
+	if acc, ok := user.Account.(*MemoryAccount); ok && acc.Ctx != nil {
+		stop := context.AfterFunc(acc.Ctx, func() { sess.close(errors.New("anytls: user removed")) })
+		defer stop()
 	}
 
 	padlen := binary.BigEndian.Uint16(h[32:34])

@@ -30,10 +30,15 @@ func (s *Server) AddUser(ctx context.Context, u *protocol.MemoryUser) error {
 	if u == nil || u.Account == nil {
 		return errors.New("anytls: invalid user")
 	}
-	if _, ok := u.Account.(*MemoryAccount); !ok {
+	acc, ok := u.Account.(*MemoryAccount)
+	if !ok {
 		return errors.New("anytls: invalid account type")
 	}
+	acc.arm()
 	s.pendingMu.Lock()
+	if prev := s.pendingAdds[u.Email]; prev != nil && prev != u {
+		cancelUser(prev)
+	}
 	delete(s.pendingRemoves, u.Email)
 	s.pendingAdds[u.Email] = u
 	s.pendingMu.Unlock()
@@ -47,6 +52,7 @@ func (s *Server) RemoveUser(ctx context.Context, email string) error {
 		return errors.New("anytls: empty email")
 	}
 	s.pendingMu.Lock()
+	cancelUser(s.pendingAdds[email])
 	delete(s.pendingAdds, email)
 	s.pendingRemoves[email] = struct{}{}
 	s.pendingMu.Unlock()
@@ -157,6 +163,7 @@ func (s *Server) applyPending() {
 	// removes first
 	for email := range removes {
 		if sum, ok := newEmail[email]; ok {
+			cancelUser(newUsers[sum])
 			delete(newEmail, email)
 			delete(newUsers, sum)
 		}
@@ -168,8 +175,13 @@ func (s *Server) applyPending() {
 			continue
 		}
 		sum := sha256.Sum256([]byte(acc.Password))
-		if prev, ok := newEmail[email]; ok && prev != sum {
-			delete(newUsers, prev)
+		if prev, ok := newEmail[email]; ok {
+			if old := newUsers[prev]; old != mu {
+				cancelUser(old)
+			}
+			if prev != sum {
+				delete(newUsers, prev)
+			}
 		}
 		newUsers[sum] = mu
 		newEmail[email] = sum
