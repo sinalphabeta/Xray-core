@@ -168,7 +168,8 @@ func (dl *DefaultListener) Listen(ctx context.Context, addr net.Addr, sockopt *S
 
 	l, err = callback(lc.Listen(ctx, network, address))
 	if err == nil && sockopt != nil && sockopt.AcceptProxyProtocol {
-		policyFunc := func(upstream net.Addr) (proxyproto.Policy, error) { return proxyproto.REQUIRE, nil }
+		policy := proxyProtocolPolicy(addr)
+		policyFunc := func(upstream net.Addr) (proxyproto.Policy, error) { return policy, nil }
 		l = &proxyproto.Listener{Listener: l, Policy: policyFunc}
 	}
 	return l, err
